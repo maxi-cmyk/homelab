@@ -1,0 +1,11 @@
+# Personal homelab cheat-sheets (contain real Tailscale/LAN IPs)
+/homedroid.md
+/immich.md
+/tailscale.md
+
+# Runtime / build / OS artifacts
+__pycache__/
+*.pyc
+.DS_Store
+status.json
+history.json

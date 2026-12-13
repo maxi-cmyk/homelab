@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Homelab Experiment</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, -apple-system, sans-serif; background: #0d1117; color: #e6edf3; max-width: 760px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  h1, h2 { margin: .2rem 0 .7rem; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 1rem 1.2rem; margin-bottom: 1rem; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: .4rem 0; border-bottom: 1px solid #21262d; }
+  tr:last-child td { border-bottom: 0; }
+  .ok { color: #3fb950; font-weight: 600; }
+  .bad { color: #f85149; font-weight: 600; }
+  .muted { color: #8b949e; font-size: .9rem; }
+  .right { text-align: right; }
+  svg { width: 100%; height: 64px; display: block; margin-top: .5rem; }
+</style>
+</head>
+<body>
+  <h1>Homelab Experiment</h1>
+  <p id="meta" class="muted">Loading telemetry...</p>
+
+  <div class="card">
+    <h2>Hardware</h2>
+    <p id="load"></p>
+    <p id="mem"></p>
+    <p id="disk"></p>
+    <p id="bat"></p>
+  </div>
+
+  <div class="card">
+    <h2>Services &amp; Latency</h2>
+    <table id="services"></table>
+  </div>
+
+  <div class="card">
+    <h2>Active Port Probe (127.0.0.1)</h2>
+    <p id="open-ports" class="muted"></p>
+    <p id="unexpected"></p>
+  </div>
+
+  <div class="card">
+    <h2>Immich Latency Trend (ms)</h2>
+    <p id="trend-meta" class="muted"></p>
+    <svg id="spark" viewBox="0 0 300 60" preserveAspectRatio="none"></svg>
+  </div>
+
+<script>
+function drawSparkline(svg, values) {
+  svg.replaceChildren();
+  const nums = values.filter(v => typeof v === "number");
+  if (nums.length < 2) return;
+  const min = Math.min(...nums), max = Math.max(...nums);
+  const span = max - min || 1;
+  const pts = nums.map((v, i) => {
+    const x = (i / (nums.length - 1)) * 300;
+    const y = 54 - ((v - min) / span) * 48;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+  const poly = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+  poly.setAttribute("fill", "none");
+  poly.setAttribute("stroke", "#58a6ff");
+  poly.setAttribute("stroke-width", "2");
+  poly.setAttribute("points", pts);
+  svg.appendChild(poly);
+}
+
+async function refresh() {
+  try {
+    const [statusRes, histRes] = await Promise.all([
+      fetch("status.json", { cache: "no-store" }),
+      fetch("history.json", { cache: "no-store" }).catch(() => null),
+    ]);
+    if (!statusRes.ok) throw new Error(`HTTP ${statusRes.status}`);
+    const snap = await statusRes.json();
+    const hw = snap.hardware, sec = snap.security;
+
+    document.getElementById("meta").textContent = `Updated ${snap.timestamp_utc} · Host: ${snap.hostname}`;
+    document.getElementById("load").textContent = `Load avg (1/5/15m): ${hw.load_avg.join(" / ")}`;
+    document.getElementById("mem").textContent = hw.memory
+      ? `Memory: ${hw.memory.used_gb} / ${hw.memory.total_gb} GB (${hw.memory.used_pct}%)`
+      : "Memory: Unavailable";
+    document.getElementById("disk").textContent =
+      `Disk: ${hw.disk.used_gb} / ${hw.disk.total_gb} GB (${hw.disk.used_pct}% used, ${hw.disk.free_gb} GB free)`;
+    document.getElementById("bat").textContent = hw.battery
+      ? `Battery / Thermal: ${hw.battery.capacity_pct}% (${hw.battery.status}, ${hw.battery.temp_c}°C)`
+      : "Battery / Thermal: Hidden by Android SELinux";
+
+    const tbody = document.getElementById("services");
+    tbody.replaceChildren();
+    for (const [name, info] of Object.entries(sec.services)) {
+      const tr = document.createElement("tr");
+      const tdName = document.createElement("td");
+      tdName.textContent = name;
+      const tdState = document.createElement("td");
+      tdState.className = info.up ? "ok" : "bad";
+      tdState.textContent = info.up ? "UP" : "DOWN";
+      const tdLat = document.createElement("td");
+      tdLat.className = "muted right";
+      tdLat.textContent = info.latency_ms != null ? `${info.latency_ms} ms` : "—";
+      tr.append(tdName, tdState, tdLat);
+      tbody.appendChild(tr);
+    }
+
+    document.getElementById("open-ports").textContent =
+      `Open ports: ${sec.open_ports.length ? sec.open_ports.join(", ") : "None detected"}`;
+    const unexpEl = document.getElementById("unexpected");
+    if (sec.unexpected_ports.length) {
+      unexpEl.className = "bad";
+      unexpEl.textContent = `Unexpected open ports: ${sec.unexpected_ports.join(", ")}`;
+    } else {
+      unexpEl.className = "ok";
+      unexpEl.textContent = `No unexpected open ports (${sec.watched_port_count} probed).`;
+    }
+
+    if (histRes && histRes.ok) {
+      const hist = await histRes.json();
+      const vals = hist.map(h => h.immich_ms).filter(v => typeof v === "number");
+      document.getElementById("trend-meta").textContent = vals.length
+        ? `${vals.length} samples · min ${Math.min(...vals)} ms · max ${Math.max(...vals)} ms`
+        : "Collecting samples...";
+      drawSparkline(document.getElementById("spark"), vals);
+    }
+  } catch (err) {
+    document.getElementById("meta").textContent = `Error loading status.json: ${err.message}`;
+  }
+}
+
+refresh();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>
