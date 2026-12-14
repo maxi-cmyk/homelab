@@ -9,3 +9,5 @@ __pycache__/
 .DS_Store
 status.json
 history.json
+secrets.h
+build/
